@@ -6,7 +6,8 @@
  * index (added by theirstory.js).
  *
  * Variables: $atom, $media (type, playback_id, poster_url), $thumbnail (local
- * poster URL), $vtt_url, $chapters (list of {start, title}).
+ * poster URL), $vtt_url, $chapters (list of {start, title}). The tabs under
+ * it on the item page come from theirstory-tabs.tpl.php.
  */
 $is_audio = !empty($media['type']) && $media['type'] === 'audio';
 $poster = !empty($media['poster_url']) ? $media['poster_url'] : $thumbnail;

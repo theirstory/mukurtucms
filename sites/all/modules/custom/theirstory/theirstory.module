@@ -312,14 +312,8 @@ function theirstory_scald_prerender($atom, $context, $options, $mode) {
     return;
   }
 
-  $chapters = array();
-  if ($package = theirstory_load_package($atom->base_id)) {
-    foreach ($package['story']['index'] as $seg) {
-      if ($seg['title'] !== '') {
-        $chapters[] = array('start' => (float) $seg['start'], 'title' => $seg['title']);
-      }
-    }
-  }
+  $package = theirstory_load_package($atom->base_id);
+  $chapters = $package ? theirstory_chapters($package['story']) : array();
   // Mux Player (a web component); pinned, overridable for upgrades.
   $attached['js'][variable_get('theirstory_mux_player_src', 'https://cdn.jsdelivr.net/npm/@mux/mux-player@3.14.1/dist/mux-player.js')] = array('type' => 'external');
   $atom->rendered->player = array(
@@ -334,6 +328,62 @@ function theirstory_scald_prerender($atom, $context, $options, $mode) {
 }
 
 /**
+ * Index segments with a title, as player chapters: list of {start, title}.
+ */
+function theirstory_chapters(array $story) {
+  $chapters = array();
+  foreach ($story['index'] as $seg) {
+    if ($seg['title'] !== '') {
+      $chapters[] = array('start' => (float) $seg['start'], 'title' => $seg['title']);
+    }
+  }
+  return $chapters;
+}
+
+/**
+ * Transcript for the interactive view: speaker paragraphs of timed words,
+ * with each index chapter placed before the paragraph it starts in.
+ *
+ * @return array
+ *   List of array(start, speaker, chapter, words => list of array(start, text)).
+ */
+function theirstory_transcript_words(array $story, array $chapters) {
+  $words = isset($story['transcript']['words']) ? $story['transcript']['words'] : array();
+  if (!$words) {
+    return array();
+  }
+  $paras = !empty($story['transcript']['paragraphs']) ? $story['transcript']['paragraphs'] : array(array('start' => $words[0]['start'], 'speaker' => ''));
+  $out = array();
+  $wi = 0;
+  $nw = count($words);
+  foreach ($paras as $i => $p) {
+    $end = isset($paras[$i + 1]) ? $paras[$i + 1]['start'] : INF;
+    $list = array();
+    while ($wi < $nw && $words[$wi]['start'] < $end) {
+      if (trim($words[$wi]['text']) !== '') {
+        $list[] = array((float) $words[$wi]['start'], $words[$wi]['text']);
+      }
+      $wi++;
+    }
+    if ($list) {
+      $out[] = array('start' => $list[0][0], 'speaker' => (string) $p['speaker'], 'chapter' => NULL, 'words' => $list);
+    }
+  }
+  // A chapter goes before the last paragraph starting at or before it (a
+  // second of slack: index times and word times are set separately).
+  $pi = 0;
+  foreach ($chapters as $c) {
+    while (isset($out[$pi + 1]) && $out[$pi + 1]['start'] <= $c['start'] + 1) {
+      $pi++;
+    }
+    if ($out[$pi]['chapter'] === NULL) {
+      $out[$pi]['chapter'] = $c;
+    }
+  }
+  return $out;
+}
+
+/**
  * Implements hook_theme().
  */
 function theirstory_theme() {
@@ -341,6 +391,18 @@ function theirstory_theme() {
     'theirstory_player' => array(
       'variables' => array('atom' => NULL, 'media' => array(), 'thumbnail' => '', 'vtt_url' => '', 'chapters' => array()),
       'template' => 'templates/theirstory-player',
+    ),
+    'theirstory_tabs' => array(
+      'variables' => array('metadata' => array(), 'paragraphs' => array(), 'index' => array(), 'story_id' => ''),
+      'template' => 'templates/theirstory-tabs',
+    ),
+    'theirstory_transcript' => array(
+      'variables' => array('paragraphs' => array()),
+      'template' => 'templates/theirstory-transcript',
+    ),
+    'theirstory_index' => array(
+      'variables' => array('index' => array()),
+      'template' => 'templates/theirstory-index',
     ),
     'theirstory_thumbnail' => array(
       'variables' => array('atom' => NULL, 'media' => array(), 'thumbnail' => ''),
@@ -355,10 +417,113 @@ function theirstory_theme() {
  * Adds the seek-on-click behaviour to timecodes in the body and transcript.
  */
 function theirstory_node_view($node, $view_mode, $langcode) {
-  if ($view_mode === 'full' && db_query('SELECT 1 FROM {theirstory_item} WHERE nid = :nid', array(':nid' => $node->nid))->fetchField()) {
+  if ($view_mode === 'full' && theirstory_item_for_node($node->nid)) {
     drupal_add_js(drupal_get_path('module', 'theirstory') . '/theirstory.js');
     drupal_add_css(drupal_get_path('module', 'theirstory') . '/theirstory.css');
   }
+}
+
+/**
+ * Implements hook_node_view_alter().
+ *
+ * The transcript tab shows the transcript interactively, so the static copy
+ * in the Transcription field (kept for site search) is not shown too.
+ */
+function theirstory_node_view_alter(&$build) {
+  if ($build['#view_mode'] === 'full' && isset($build['field_transcription']) && theirstory_item_for_node($build['#node']->nid)) {
+    $build['field_transcription']['#access'] = FALSE;
+  }
+}
+
+/**
+ * Implements hook_ds_pre_render_alter().
+ *
+ * On a synced item's page, puts tabs under the player (Metadata, holding the
+ * Summary and Description fields; Transcript; Index) and moves the media's
+ * metadata popup to the bottom of the column.
+ */
+function theirstory_ds_pre_render_alter(&$layout_render_array, $context, &$vars) {
+  if ($context['entity_type'] !== 'node' || $context['view_mode'] !== 'full' || empty($context['entity']->nid) || empty($layout_render_array['left'])) {
+    return;
+  }
+  if (!($item = theirstory_item_for_node($context['entity']->nid))) {
+    return;
+  }
+  $left = &$layout_render_array['left'];
+  $media_key = NULL;
+  $metadata = array();
+  foreach ($left as $key => $el) {
+    $name = isset($el['#field_name']) ? $el['#field_name'] : '';
+    if ($name === 'field_media_asset') {
+      $media_key = $key;
+    }
+    elseif ($name === 'field_summary' || $name === 'field_description') {
+      $metadata[$name] = $el;
+    }
+  }
+  if ($media_key === NULL) {
+    return;
+  }
+  foreach ($left as $key => $el) {
+    if (isset($el['#field_name']) && isset($metadata[$el['#field_name']])) {
+      unset($left[$key]);
+    }
+  }
+
+  $package = theirstory_load_package($item->story_id);
+  $story = $package ? $package['story'] : array('index' => array(), 'transcript' => array());
+  $left['theirstory_tabs'] = array(
+    '#theme' => 'theirstory_tabs',
+    '#metadata' => $metadata,
+    '#paragraphs' => theirstory_transcript_words($story, theirstory_chapters($story)),
+    '#index' => $story['index'],
+    '#story_id' => $item->story_id,
+    '#weight' => $left[$media_key]['#weight'] + 0.5,
+    // A field wrapper gets the theme's spacing, labels and separator.
+    '#prefix' => '<div class="field theirstory-tabs-field">',
+    '#suffix' => '</div>',
+  );
+
+  // The media's metadata popup ("Video Metadata"), without the player; see
+  // theirstory_scald_display_alter().
+  if (($atom = scald_fetch($item->sid)) && scald_action_permitted($atom, 'view')) {
+    $atom = clone $atom;
+    $atom->rendered = (object) array('player' => array('#markup' => ''));
+    $popup = scald_atom_view($atom, 'ma_colorbox');
+    unset($popup['atom']);
+    $left['theirstory_media_metadata'] = $popup + array(
+      '#prefix' => '<div class="theirstory-media-metadata">',
+      '#suffix' => '</div>',
+      '#weight' => 1000,
+    );
+  }
+}
+
+/**
+ * Implements hook_scald_display_alter() (added by Mukurtu).
+ *
+ * On the item page the player stands alone; its metadata popup is moved to
+ * the bottom of the page by theirstory_ds_pre_render_alter().
+ */
+function theirstory_scald_display_alter(&$content, $atom, $context) {
+  if ($context === 'ma_colorbox' && $atom->provider === 'theirstory' && is_array($content)) {
+    foreach (element_children($content) as $key) {
+      if ($key !== 'atom') {
+        $content[$key]['#access'] = FALSE;
+      }
+    }
+  }
+}
+
+/**
+ * The theirstory_item row (story_id, sid) for a node, if it was synced.
+ */
+function theirstory_item_for_node($nid) {
+  $items = &drupal_static(__FUNCTION__, array());
+  if (!array_key_exists($nid, $items)) {
+    $items[$nid] = db_query('SELECT story_id, sid FROM {theirstory_item} WHERE nid = :nid', array(':nid' => $nid))->fetchObject();
+  }
+  return $items[$nid];
 }
 
 /**

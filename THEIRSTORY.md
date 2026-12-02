@@ -30,7 +30,12 @@ Site: http://localhost:8080 (admin / admin). `drush tss` lists synced stories.
 Both directions build the same **package** (`schema: "theirstory-mukurtu/1"`): story metadata, participants, tags, the latest index (timecodes, titles, synopses, keywords), the word-timed transcript, and public Mux media URLs. Mukurtu turns a package into:
 
 - a **Scald video atom** (provider `theirstory`). On the item page and in the lightbox it plays the story's public Mux stream in [Mux Player](https://www.mux.com/player) (pinned to 3.14.1; override with the `theirstory_mux_player_src` variable), with the TheirStory index as chapters; in listings, grids and carousels it shows a poster with a play/listen badge and duration. The player has **WebVTT captions** generated from the transcript at `/theirstory/vtt/<story id>`. No media is copied into Mukurtu.
-- a **Digital Heritage item**: title, summary, description + clickable timecoded index, transcript (clickable timecodes seek the player), people (participants), keywords (tags + index keywords), original date, publisher (project), identifier (story id), and a "View in TheirStory" link. Protocol, sharing setting and category come from the module settings, or from the request.
+- **tabs under the player** on the item page (built in `theirstory_ds_pre_render_alter()`):
+  - *Metadata*: the Summary and Description fields, moved out of the page column.
+  - *Transcript*: interactive. The spoken word is highlighted and kept in view; scrolling pauses following until *Resume following*. Clicking a word or timecode plays from there, index chapters appear as headings, and search finds words or phrases with previous/next. The Transcription field is still saved for site search but not shown.
+  - *Index*: segments with timecode, title, synopsis and keywords. The segment being played is highlighted, and search filters segments and highlights the matching words.
+  - A link to `#transcript` or `#index` opens that tab. The player's own metadata popup (*Video Metadata*) is moved to the bottom of the column, and the player lines up with the top of the metadata sidebar.
+- a **Digital Heritage item**: title, summary, description, transcript (clickable timecodes seek the player), people (participants), keywords (tags + index keywords), original date, publisher (project), identifier (story id), and a "View in TheirStory" link. Protocol, sharing setting and category come from the module settings, or from the request.
 
 Items are also added to the collection set in `theirstory_collection` (seeded as *FOSSDA Oral Histories*).
 

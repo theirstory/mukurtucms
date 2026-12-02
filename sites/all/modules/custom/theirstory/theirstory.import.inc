@@ -407,27 +407,14 @@ function theirstory_html_format() {
 }
 
 /**
- * Body: description, participants and a timecoded index.
+ * Description field: the story description and a link back to TheirStory.
  */
 function theirstory_build_body(array $story) {
   $html = '';
   if ($story['description'] !== '') {
     $html .= '<p>' . check_plain($story['description']) . '</p>';
   }
-  if ($story['index']) {
-    $html .= '<h3>' . t('Index') . '</h3><dl class="theirstory-index">';
-    foreach ($story['index'] as $seg) {
-      $html .= '<dt><span class="theirstory-time" data-start="' . (float) $seg['start'] . '">' . theirstory_timecode($seg['start']) . '</span> ' . check_plain($seg['title']) . '</dt>';
-      if ($seg['synopsis'] !== '') {
-        $html .= '<dd>' . check_plain($seg['synopsis']);
-        if ($seg['keywords']) {
-          $html .= '<br><em>' . check_plain(implode(', ', $seg['keywords'])) . '</em>';
-        }
-        $html .= '</dd>';
-      }
-    }
-    $html .= '</dl>';
-  }
+  // The index has its own tab on the item page (theirstory-tabs.tpl.php).
   $html .= '<p class="theirstory-source">' . t('Synced from <a href="@url">TheirStory</a>.', array('@url' => $story['url'])) . '</p>';
   return $html;
 }

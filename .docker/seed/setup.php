@@ -122,6 +122,14 @@ foreach (array('frontpage-hero-image-one-column', 'frontpage-hero-image-two-colu
 }
 variable_set('site_slogan', 'Free and Open Source Stories Digital Archive');
 
+// This site shows what syncs from TheirStory, which has no dictionary words:
+// hide the Dictionary links rather than show an empty page.
+foreach (db_query("SELECT mlid FROM {menu_links} WHERE menu_name IN ('menu-browse-menu', 'main-menu') AND link_path IN ('dictionary', 'node/add/dictionary-word') AND hidden = 0")->fetchCol() as $mlid) {
+  $link = menu_link_load($mlid);
+  $link['hidden'] = 1;
+  menu_link_save($link);
+}
+
 variable_set('theirstory_api_url', 'https://node.theirstory.io');
 variable_set('theirstory_collection', $collection);
 variable_set('theirstory_protocols', array($protocol));

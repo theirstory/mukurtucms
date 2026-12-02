@@ -1,11 +1,65 @@
 /**
- * TheirStory player behaviours:
- * - adds the TheirStory index to Mux Player as chapters;
- * - clicking a timecode in the index or transcript seeks the player.
+ * TheirStory item page behaviours:
+ * - the TheirStory index as Mux Player chapters;
+ * - clicking a timecode seeks the player;
+ * - tabs under the player (Metadata, Transcript, Index);
+ * - the interactive transcript (follows playback, click to seek, search);
+ * - the searchable index (highlights the section being played).
  */
 (function ($) {
   function player() {
-    return $('.theirstory-player mux-player').get(0);
+    return document.querySelector('.theirstory-player mux-player');
+  }
+
+  function playQuietly(media) {
+    var p = media.play();
+    if (p && p.catch) {
+      p.catch(function () {});
+    }
+  }
+
+  function seek(t) {
+    var media = player();
+    if (media) {
+      media.currentTime = t;
+      playQuietly(media);
+    }
+  }
+
+  // Lowercase, without punctuation, so "Linux," matches a search for "linux".
+  var stripRe;
+  try {
+    stripRe = new RegExp('[^\\p{L}\\p{N}]', 'gu');
+  }
+  catch (e) {
+    stripRe = /[^\w]/g;
+  }
+  function norm(s) {
+    return s.toLowerCase().replace(stripRe, '');
+  }
+
+  function escapeHtml(s) {
+    return s.replace(/[&<>"]/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+    });
+  }
+
+  // Index of the last start time at or before t (-1 before the first).
+  function lastAtOrBefore(times, t) {
+    var lo = 0;
+    var hi = times.length - 1;
+    var found = -1;
+    while (lo <= hi) {
+      var mid = (lo + hi) >> 1;
+      if (times[mid] <= t) {
+        found = mid;
+        lo = mid + 1;
+      }
+      else {
+        hi = mid - 1;
+      }
+    }
+    return found;
   }
 
   Drupal.behaviors.theirstoryChapters = {
@@ -51,10 +105,422 @@
         if (!media) {
           return;
         }
-        media.currentTime = parseFloat($(this).data('start')) || 0;
-        media.play();
-        $('html, body').animate({ scrollTop: $(media).offset().top - 80 }, 200);
+        seek(parseFloat($(this).data('start')) || 0);
+        // The tabs sit under the player; elsewhere, bring the player into view.
+        if (!$(this).closest('.ts-tabs').length) {
+          $('html, body').animate({ scrollTop: $(media).offset().top - 80 }, 200);
+        }
       });
     }
   };
+
+  /**
+   * Tabs: arrow keys move between them, and #transcript / #index in the URL
+   * opens that tab. Showing a panel fires "ts:shown" on it.
+   */
+  Drupal.behaviors.theirstoryTabs = {
+    attach: function (context) {
+      $('.ts-tabs', context).once('ts-tabs').each(function () {
+        var root = this;
+        var tabs = [].slice.call(root.querySelectorAll('[role="tab"]'));
+        var panels = [].slice.call(root.querySelectorAll('[role="tabpanel"]'));
+
+        function select(tab, focus, remember) {
+          tabs.forEach(function (t) {
+            var on = t === tab;
+            t.setAttribute('aria-selected', on ? 'true' : 'false');
+            t.tabIndex = on ? 0 : -1;
+          });
+          panels.forEach(function (p) {
+            var on = p.getAttribute('data-tab') === tab.getAttribute('data-tab');
+            p.hidden = !on;
+            if (on) {
+              p.dispatchEvent(new CustomEvent('ts:shown'));
+            }
+          });
+          if (focus) {
+            tab.focus();
+          }
+          if (remember && window.history && history.replaceState) {
+            history.replaceState(null, '', '#' + tab.getAttribute('data-tab'));
+          }
+        }
+
+        tabs.forEach(function (tab, i) {
+          tab.addEventListener('click', function () {
+            select(tab, false, true);
+          });
+          tab.addEventListener('keydown', function (e) {
+            var to = { 37: i - 1, 39: i + 1, 36: 0, 35: tabs.length - 1 }[e.which];
+            if (to !== undefined) {
+              e.preventDefault();
+              select(tabs[(to + tabs.length) % tabs.length], true, true);
+            }
+          });
+        });
+
+        var hash = window.location.hash.slice(1);
+        tabs.forEach(function (tab) {
+          if (hash && tab.getAttribute('data-tab') === hash) {
+            select(tab, false, false);
+          }
+        });
+      });
+    }
+  };
+
+  /**
+   * Interactive transcript: highlights the word being spoken and keeps it in
+   * view, seeks when a word is clicked, and searches the transcript.
+   */
+  Drupal.behaviors.theirstoryTranscript = {
+    attach: function (context) {
+      $('.ts-transcript', context).once('ts-transcript').each(function () {
+        var media = player();
+        if (media) {
+          initTranscript(this, media);
+        }
+      });
+    }
+  };
+
+  function initTranscript(root, media) {
+    var body = root.querySelector('.ts-transcript__body');
+    var followBtn = root.querySelector('.ts-follow');
+    var input = root.querySelector('.ts-query');
+    var countEl = root.querySelector('.ts-count');
+    var prevBtn = root.querySelector('.ts-prev');
+    var nextBtn = root.querySelector('.ts-next');
+    var panel = $(root).closest('[role="tabpanel"]').get(0);
+    var spans = body.querySelectorAll('span[data-s]');
+    var n = spans.length;
+    var times = new Array(n);
+    var words = new Array(n);
+    for (var i = 0; i < n; i++) {
+      times[i] = parseFloat(spans[i].getAttribute('data-s'));
+      words[i] = norm(spans[i].textContent);
+    }
+
+    // --- Following playback -------------------------------------------
+    var current = -1;
+    var activePara = null;
+    var following = true;
+    var frame = null;
+
+    function scrollToSpan(span, force) {
+      var top = span.offsetTop;
+      var view = body.scrollTop;
+      var h = body.clientHeight;
+      if (!h) {
+        return;
+      }
+      // Only move when the word leaves the middle of the panel, so the text
+      // doesn't jitter on every word.
+      if (force || top < view + h * 0.15 || top > view + h * 0.6) {
+        body.scrollTop = Math.max(0, top - h * 0.3);
+      }
+    }
+
+    function update() {
+      var i = lastAtOrBefore(times, media.currentTime || 0);
+      if (i === current) {
+        return;
+      }
+      if (current >= 0) {
+        spans[current].classList.remove('is-current');
+      }
+      current = i;
+      var para = i >= 0 ? spans[i].parentNode : null;
+      if (para !== activePara) {
+        if (activePara) {
+          activePara.classList.remove('is-active');
+        }
+        if (para) {
+          para.classList.add('is-active');
+        }
+        activePara = para;
+      }
+      if (i >= 0) {
+        spans[i].classList.add('is-current');
+        if (following) {
+          scrollToSpan(spans[i], false);
+        }
+      }
+    }
+
+    function loop() {
+      update();
+      frame = window.requestAnimationFrame(loop);
+    }
+    media.addEventListener('play', function () {
+      if (frame === null) {
+        loop();
+      }
+    });
+    ['pause', 'ended', 'emptied'].forEach(function (type) {
+      media.addEventListener(type, function () {
+        if (frame !== null) {
+          window.cancelAnimationFrame(frame);
+          frame = null;
+        }
+        update();
+      });
+    });
+    media.addEventListener('seeked', update);
+    media.addEventListener('timeupdate', function () {
+      if (frame === null) {
+        update();
+      }
+    });
+
+    // When the Transcript tab is opened, show where playback is.
+    if (panel) {
+      panel.addEventListener('ts:shown', function () {
+        if (current >= 0 && following && !matches.length) {
+          scrollToSpan(spans[current], true);
+        }
+      });
+    }
+
+    function setFollowing(on) {
+      following = on;
+      followBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      followBtn.textContent = on ? Drupal.t('Follow along') : Drupal.t('Resume following');
+      if (on && current >= 0) {
+        scrollToSpan(spans[current], true);
+      }
+    }
+    followBtn.addEventListener('click', function () {
+      setFollowing(!following);
+    });
+    // Reading ahead or back pauses following until the reader resumes it.
+    var stopFollowing = function () {
+      if (following && !media.paused) {
+        setFollowing(false);
+      }
+    };
+    body.addEventListener('wheel', stopFollowing, { passive: true });
+    body.addEventListener('touchmove', stopFollowing, { passive: true });
+    body.addEventListener('keydown', function (e) {
+      if ([33, 34, 35, 36, 38, 40].indexOf(e.which) !== -1) {
+        stopFollowing();
+      }
+    });
+
+    // Click a word to play from it (but not while selecting text to copy).
+    body.addEventListener('click', function (e) {
+      var t = e.target;
+      if (!t.hasAttribute || !t.hasAttribute('data-s')) {
+        return;
+      }
+      var sel = window.getSelection && window.getSelection();
+      if (sel && !sel.isCollapsed) {
+        return;
+      }
+      seek(parseFloat(t.getAttribute('data-s')));
+      setFollowing(true);
+    });
+
+    // --- Search ----------------------------------------------------------
+    var matches = [];
+    var matchLen = 0;
+    var at = -1;
+    var timer = null;
+
+    function mark(k, cls, on) {
+      for (var j = matches[k]; j < matches[k] + matchLen; j++) {
+        spans[j].classList[on ? 'add' : 'remove'](cls);
+      }
+    }
+
+    function clearMatches() {
+      for (var k = 0; k < matches.length; k++) {
+        mark(k, 'is-match', false);
+      }
+      if (at >= 0) {
+        mark(at, 'is-match-current', false);
+      }
+      matches = [];
+      at = -1;
+    }
+
+    function show(k) {
+      if (at >= 0) {
+        mark(at, 'is-match-current', false);
+      }
+      at = k;
+      mark(at, 'is-match-current', true);
+      countEl.textContent = Drupal.t('@i of @n', { '@i': at + 1, '@n': matches.length });
+      setFollowing(false);
+      scrollToSpan(spans[matches[at]], true);
+    }
+
+    function search() {
+      clearMatches();
+      var terms = input.value.split(/\s+/).map(norm).filter(Boolean);
+      var enough = terms.length > 1 || (terms[0] && terms[0].length > 1);
+      if (enough) {
+        matchLen = terms.length;
+        var last = terms.length - 1;
+        for (var i = 0; i + last < n; i++) {
+          var ok = true;
+          for (var k = 0; k <= last && ok; k++) {
+            // The last term may be partly typed: match it as a prefix.
+            ok = k === last ? words[i + k].indexOf(terms[k]) === 0 : words[i + k] === terms[k];
+          }
+          if (ok) {
+            matches.push(i);
+          }
+        }
+        for (var m = 0; m < matches.length; m++) {
+          mark(m, 'is-match', true);
+        }
+      }
+      prevBtn.disabled = nextBtn.disabled = matches.length === 0;
+      countEl.textContent = !enough ? '' : matches.length ? Drupal.t('@n found', { '@n': matches.length }) : Drupal.t('No matches');
+      if (matches.length) {
+        // Start from the first match after the current playback position.
+        var from = 0;
+        while (from < matches.length && matches[from] < current) {
+          from++;
+        }
+        show(from % matches.length);
+      }
+    }
+
+    function step(d) {
+      if (matches.length) {
+        show((at + d + matches.length) % matches.length);
+      }
+    }
+
+    input.addEventListener('input', function () {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(search, 150);
+    });
+    input.addEventListener('keydown', function (e) {
+      if (e.which === 13) {
+        e.preventDefault();
+        window.clearTimeout(timer);
+        if (!matches.length) {
+          search();
+        }
+        else {
+          step(e.shiftKey ? -1 : 1);
+        }
+      }
+      else if (e.which === 27) {
+        input.value = '';
+        search();
+      }
+    });
+    prevBtn.addEventListener('click', function () {
+      step(-1);
+    });
+    nextBtn.addEventListener('click', function () {
+      step(1);
+    });
+
+    update();
+  }
+
+  /**
+   * Index: highlights the section being played, and filters sections to
+   * those matching every search word (in title, synopsis or keywords).
+   */
+  Drupal.behaviors.theirstoryIndex = {
+    attach: function (context) {
+      $('.ts-index', context).once('ts-index').each(function () {
+        initIndex(this, player());
+      });
+    }
+  };
+
+  function initIndex(root, media) {
+    var input = root.querySelector('.ts-query');
+    var countEl = root.querySelector('.ts-count');
+    var empty = root.querySelector('.ts-index__empty');
+    var segs = [].slice.call(root.querySelectorAll('.ts-index__seg'));
+    var times = segs.map(function (li) {
+      return parseFloat(li.getAttribute('data-start'));
+    });
+    var texts = segs.map(function (li) {
+      return [].slice.call(li.querySelectorAll('.ts-text')).map(function (el) {
+        return { el: el, text: el.textContent };
+      });
+    });
+    var haystacks = texts.map(function (parts) {
+      return parts.map(function (p) {
+        return p.text.toLowerCase();
+      }).join(' \n ');
+    });
+
+    var active = -1;
+    function update() {
+      var i = lastAtOrBefore(times, media.currentTime || 0);
+      if (i !== active) {
+        if (active >= 0) {
+          segs[active].classList.remove('is-active');
+        }
+        active = i;
+        if (i >= 0) {
+          segs[i].classList.add('is-active');
+        }
+      }
+    }
+    if (media) {
+      media.addEventListener('timeupdate', update);
+      media.addEventListener('seeked', update);
+    }
+
+    function highlight(part, re) {
+      if (!re) {
+        part.el.textContent = part.text;
+        return;
+      }
+      // split() with a capturing group puts the matches at odd indexes.
+      part.el.innerHTML = part.text.split(re).map(function (s, i) {
+        return i % 2 ? '<mark>' + escapeHtml(s) + '</mark>' : escapeHtml(s);
+      }).join('');
+    }
+
+    var timer = null;
+    function search() {
+      var terms = input.value.toLowerCase().split(/\s+/).filter(Boolean);
+      var re = terms.length ? new RegExp('(' + terms.map(function (t) {
+        return t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      }).join('|') + ')', 'gi') : null;
+      var shown = 0;
+      segs.forEach(function (li, i) {
+        var ok = terms.every(function (t) {
+          return haystacks[i].indexOf(t) !== -1;
+        });
+        li.hidden = !ok;
+        if (ok) {
+          shown++;
+        }
+        texts[i].forEach(function (part) {
+          highlight(part, ok ? re : null);
+        });
+      });
+      empty.hidden = shown > 0;
+      countEl.textContent = terms.length ? Drupal.t('@n of @total sections', { '@n': shown, '@total': segs.length }) : '';
+    }
+    input.addEventListener('input', function () {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(search, 120);
+    });
+    input.addEventListener('keydown', function (e) {
+      if (e.which === 27) {
+        input.value = '';
+        search();
+      }
+      else if (e.which === 13) {
+        e.preventDefault();
+      }
+    });
+    if (media) {
+      update();
+    }
+  }
 })(jQuery);
