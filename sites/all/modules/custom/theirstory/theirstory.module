@@ -8,8 +8,8 @@
  * - Push: TheirStory's "Sync to Mukurtu" POSTs a package to
  *   /theirstory/api/sync with the site's sync key.
  * - Media: a Scald "video" provider that plays the story's public Mux stream
- *   with WebVTT captions built from the TheirStory transcript, so no media
- *   files are copied into Mukurtu.
+ *   in Mux Player, with WebVTT captions built from the TheirStory transcript
+ *   and chapters from its index, so no media files are copied into Mukurtu.
  */
 
 module_load_include('inc', 'theirstory', 'theirstory.api');
@@ -312,11 +312,22 @@ function theirstory_scald_prerender($atom, $context, $options, $mode) {
     return;
   }
 
+  $chapters = array();
+  if ($package = theirstory_load_package($atom->base_id)) {
+    foreach ($package['story']['index'] as $seg) {
+      if ($seg['title'] !== '') {
+        $chapters[] = array('start' => (float) $seg['start'], 'title' => $seg['title']);
+      }
+    }
+  }
+  // Mux Player (a web component); pinned, overridable for upgrades.
+  $attached['js'][variable_get('theirstory_mux_player_src', 'https://cdn.jsdelivr.net/npm/@mux/mux-player@3.14.1/dist/mux-player.js')] = array('type' => 'external');
   $atom->rendered->player = array(
     '#theme' => 'theirstory_player',
     '#atom' => $atom,
     '#media' => $media,
     '#thumbnail' => $thumb,
+    '#chapters' => $chapters,
     '#vtt_url' => url('theirstory/vtt/' . $atom->base_id),
     '#attached' => $attached,
   );
@@ -328,7 +339,7 @@ function theirstory_scald_prerender($atom, $context, $options, $mode) {
 function theirstory_theme() {
   return array(
     'theirstory_player' => array(
-      'variables' => array('atom' => NULL, 'media' => array(), 'thumbnail' => '', 'vtt_url' => ''),
+      'variables' => array('atom' => NULL, 'media' => array(), 'thumbnail' => '', 'vtt_url' => '', 'chapters' => array()),
       'template' => 'templates/theirstory-player',
     ),
     'theirstory_thumbnail' => array(

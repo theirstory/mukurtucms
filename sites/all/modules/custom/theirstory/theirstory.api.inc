@@ -257,29 +257,41 @@ function theirstory_normalize_index(array $story) {
 }
 
 /**
- * Builds public media URLs from the story's Mux asset.
+ * Picks the story's public Mux media.
+ *
+ * Order: a video asset in muxAssets; else the story's "transcoded" stream
+ * (recordings made in TheirStory keep their video there, as HLS only, with
+ * no MP4 rendition); else an audio asset. HLS plays everywhere through Mux
+ * Player; mp4_url is set only when Mux has a static rendition.
  */
 function theirstory_normalize_media(array $story) {
   $media = array('type' => 'video', 'playback_id' => NULL, 'mp4_url' => NULL, 'hls_url' => NULL, 'poster_url' => NULL);
-  if (!empty($story['muxAssets'])) {
-    // Prefer a video asset; fall back to audio.
-    $assets = $story['muxAssets'];
-    usort($assets, function ($a, $b) {
-      return (int) (isset($a['type']) && $a['type'] === 'audio') - (int) (isset($b['type']) && $b['type'] === 'audio');
-    });
-    foreach ($assets as $asset) {
-      if (!empty($asset['playbackId']) && (!isset($asset['status']) || $asset['status'] === 'completed')) {
-        $pid = $asset['playbackId'];
-        $media['type'] = (isset($asset['type']) && $asset['type'] === 'audio') ? 'audio' : 'video';
-        $media['playback_id'] = $pid;
-        $media['hls_url'] = 'https://stream.mux.com/' . $pid . '.m3u8';
-        $media['mp4_url'] = !empty($asset['url']) ? $asset['url'] : 'https://stream.mux.com/' . $pid . '/highest.mp4';
-        if ($media['type'] === 'video') {
-          $media['poster_url'] = 'https://image.mux.com/' . $pid . '/thumbnail.jpg?time=10&width=1280';
-        }
-        break;
-      }
+  $video = $audio = NULL;
+  foreach ((array) (isset($story['muxAssets']) ? $story['muxAssets'] : array()) as $asset) {
+    if (empty($asset['playbackId']) || (isset($asset['status']) && $asset['status'] !== 'completed')) {
+      continue;
     }
+    if (isset($asset['type']) && $asset['type'] === 'audio') {
+      $audio = $audio ?: $asset;
+    }
+    else {
+      $video = $video ?: $asset;
+    }
+  }
+  if (!$video && !empty($story['transcoded']) && preg_match('#^https://stream\.mux\.com/([A-Za-z0-9]+)\.m3u8#', $story['transcoded'], $m)) {
+    $video = array('playbackId' => $m[1], 'type' => 'video');
+  }
+  $asset = $video ?: $audio;
+  if (!$asset) {
+    return $media;
+  }
+  $pid = $asset['playbackId'];
+  $media['type'] = $video ? 'video' : 'audio';
+  $media['playback_id'] = $pid;
+  $media['hls_url'] = 'https://stream.mux.com/' . $pid . '.m3u8';
+  $media['mp4_url'] = !empty($asset['url']) ? $asset['url'] : NULL;
+  if ($video) {
+    $media['poster_url'] = 'https://image.mux.com/' . $pid . '/thumbnail.jpg?time=10&width=1280';
   }
   return $media;
 }

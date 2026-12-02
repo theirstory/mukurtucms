@@ -29,7 +29,7 @@ Site: http://localhost:8080 (admin / admin). `drush tss` lists synced stories.
 
 Both directions build the same **package** (`schema: "theirstory-mukurtu/1"`): story metadata, participants, tags, the latest index (timecodes, titles, synopses, keywords), the word-timed transcript, and public Mux media URLs. Mukurtu turns a package into:
 
-- a **Scald video atom** (provider `theirstory`). On the item page and in the lightbox it streams the story from Mux; in listings, grids and carousels it shows a poster with a play/listen badge and duration. The player has **WebVTT captions** generated from the transcript at `/theirstory/vtt/<story id>`. No media is copied into Mukurtu.
+- a **Scald video atom** (provider `theirstory`). On the item page and in the lightbox it plays the story's public Mux stream in [Mux Player](https://www.mux.com/player) (pinned to 3.14.1; override with the `theirstory_mux_player_src` variable), with the TheirStory index as chapters; in listings, grids and carousels it shows a poster with a play/listen badge and duration. The player has **WebVTT captions** generated from the transcript at `/theirstory/vtt/<story id>`. No media is copied into Mukurtu.
 - a **Digital Heritage item**: title, summary, description + clickable timecoded index, transcript (clickable timecodes seek the player), people (participants), keywords (tags + index keywords), original date, publisher (project), identifier (story id), and a "View in TheirStory" link. Protocol, sharing setting and category come from the module settings, or from the request.
 
 Items are also added to the collection set in `theirstory_collection` (seeded as *FOSSDA Oral Histories*).
@@ -61,5 +61,5 @@ MUKURTU_URL=... MUKURTU_KEY=... node sync.mjs <storyId> [...]   # or --folder <f
 ## Notes
 - Seed images (`.docker/seed/images/`: `fossda-logo.jpg`, `fossda-logo-square.jpg`, `hero.jpg`) are not in the repo; `setup.php` skips any that are missing.
 - Seeded from **production** FOSSDA (project `64f7b952ac45f390f200341f`, folder *Research Portal*). The staging token returned 403 for the staging project.
-- Six interviews have only an audio rendition published to Mux in TheirStory (Bruce Perens, Karen Sandler, Jon "Maddog" Hall, Tristan Nitot, Heather Meeker, Roger Dannenberg), so they play as audio. Publishing their video in TheirStory and re-syncing upgrades them automatically.
+- Media choice: a video asset in `muxAssets`, else the story's `transcoded` HLS stream (recordings made in TheirStory keep their video there, with no MP4 rendition), else audio. Mux Player plays HLS in every browser, so all 14 FOSSDA interviews play as video.
 - Mukurtu 3 runs on end-of-life Drupal 7; PHP 8.1 prints many deprecation warnings from contrib modules (harmless; `display_errors` is off).

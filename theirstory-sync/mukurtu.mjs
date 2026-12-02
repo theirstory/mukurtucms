@@ -45,7 +45,7 @@ export function buildPackage(story, transcript = {}) {
         paragraphs: (transcript.paragraphs || []).map((p) => ({ start: +p.start, end: p.end ?? null, speaker: (p.speaker || '').trim() })),
         words: (transcript.words || []).map((w) => ({ start: +w.start, end: +w.end, text: String(w.text) })),
       },
-      media: normalizeMedia(story.muxAssets || []),
+      media: normalizeMedia(story.muxAssets || [], story.transcoded),
       // TheirStory's own poster frame (presigned; Mukurtu fetches it once).
       thumbnail_url: story.thumbnailURL || null,
     },
@@ -69,19 +69,22 @@ function normalizeIndex(indexes) {
   });
 }
 
-function normalizeMedia(assets) {
-  const ready = assets
-    .filter((a) => a.playbackId && (!a.status || a.status === 'completed'))
-    .sort((a, b) => (a.type === 'audio') - (b.type === 'audio'));
-  const a = ready[0];
+// Order: a video asset; else the story's "transcoded" HLS stream (recordings
+// made in TheirStory keep their video there, with no MP4 rendition); else audio.
+function normalizeMedia(assets, transcoded) {
+  const ready = assets.filter((a) => a.playbackId && (!a.status || a.status === 'completed'));
+  let video = ready.find((a) => a.type !== 'audio');
+  const audio = ready.find((a) => a.type === 'audio');
+  const m = /^https:\/\/stream\.mux\.com\/([A-Za-z0-9]+)\.m3u8/.exec(transcoded || '');
+  if (!video && m) video = { playbackId: m[1], type: 'video' };
+  const a = video || audio;
   if (!a) return { type: 'video', playback_id: null, mp4_url: null, hls_url: null, poster_url: null };
-  const type = a.type === 'audio' ? 'audio' : 'video';
   return {
-    type,
+    type: video ? 'video' : 'audio',
     playback_id: a.playbackId,
+    mp4_url: a.url || null,
     hls_url: `https://stream.mux.com/${a.playbackId}.m3u8`,
-    mp4_url: a.url || `https://stream.mux.com/${a.playbackId}/highest.mp4`,
-    poster_url: type === 'video' ? `https://image.mux.com/${a.playbackId}/thumbnail.jpg?time=10&width=1280` : null,
+    poster_url: video ? `https://image.mux.com/${a.playbackId}/thumbnail.jpg?time=10&width=1280` : null,
   };
 }
 

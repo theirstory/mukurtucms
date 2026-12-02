@@ -1,33 +1,36 @@
 <?php
 /**
  * @file
- * TheirStory player: the story's public Mux stream with transcript captions.
+ * TheirStory player: Mux Player streaming the story's public Mux playback ID,
+ * with captions built from the TheirStory transcript and chapters from its
+ * index (added by theirstory.js).
  *
- * Variables: $atom, $media (type, mp4_url, hls_url, poster_url),
- * $thumbnail (local poster URL), $vtt_url.
- *
- * The "mediaelement-processed" class keeps Mukurtu's MediaElement.js from
- * re-skinning the element, so captions and sizing stay native.
+ * Variables: $atom, $media (type, playback_id, poster_url), $thumbnail (local
+ * poster URL), $vtt_url, $chapters (list of {start, title}).
  */
 $is_audio = !empty($media['type']) && $media['type'] === 'audio';
 $poster = !empty($media['poster_url']) ? $media['poster_url'] : $thumbnail;
 ?>
 <div class="theirstory-player<?php print $is_audio ? ' theirstory-player--audio' : ''; ?>" data-story-id="<?php print check_plain($atom->base_id); ?>">
-  <?php if (empty($media['mp4_url'])): ?>
+  <?php if (empty($media['playback_id'])): ?>
     <p class="theirstory-no-media"><?php print t('Media for this story is not yet available from TheirStory.'); ?></p>
-  <?php elseif ($is_audio): ?>
-    <?php if ($thumbnail): ?>
+  <?php else: ?>
+    <?php if ($is_audio && $thumbnail): ?>
       <img class="theirstory-player__poster" src="<?php print check_url($thumbnail); ?>" alt="">
     <?php endif; ?>
-    <audio class="theirstory-native mediaelement-processed" controls preload="metadata" crossorigin="anonymous">
-      <source src="<?php print check_url($media['mp4_url']); ?>" type="audio/mp4">
+    <mux-player
+      playback-id="<?php print check_plain($media['playback_id']); ?>"
+      stream-type="on-demand"
+      <?php if ($is_audio): ?>audio<?php elseif ($poster): ?>poster="<?php print check_url($poster); ?>"<?php endif; ?>
+      metadata-video-title="<?php print check_plain($atom->title); ?>"
+      metadata-video-id="<?php print check_plain($atom->base_id); ?>"
+      accent-color="#1f6f5c"
+      crossorigin="anonymous"
+      data-chapters="<?php print check_plain(drupal_json_encode($chapters)); ?>">
       <track kind="captions" srclang="en" label="<?php print t('Transcript'); ?>" src="<?php print check_url($vtt_url); ?>" default>
-    </audio>
-    <p class="theirstory-player__note"><?php print t('Audio recording'); ?></p>
-  <?php else: ?>
-    <video class="theirstory-native mediaelement-processed" controls preload="metadata" playsinline crossorigin="anonymous"<?php if ($poster): ?> poster="<?php print check_url($poster); ?>"<?php endif; ?>>
-      <source src="<?php print check_url($media['mp4_url']); ?>" type="video/mp4">
-      <track kind="captions" srclang="en" label="<?php print t('Transcript'); ?>" src="<?php print check_url($vtt_url); ?>" default>
-    </video>
+    </mux-player>
+    <?php if ($is_audio): ?>
+      <p class="theirstory-player__note"><?php print t('Audio recording'); ?></p>
+    <?php endif; ?>
   <?php endif; ?>
 </div>
