@@ -1,0 +1,33 @@
+services:
+  web:
+    build: .docker
+    ports:
+      - "8080:80"
+    volumes:
+      - ./:/var/www/html
+      - private:/var/private
+    environment:
+      MYSQL_HOST: db
+      MYSQL_DATABASE: mukurtu
+      MYSQL_USER: mukurtu
+      MYSQL_PASSWORD: mukurtu
+    depends_on:
+      db:
+        condition: service_healthy
+  db:
+    image: mariadb:10.11
+    environment:
+      MARIADB_DATABASE: mukurtu
+      MARIADB_USER: mukurtu
+      MARIADB_PASSWORD: mukurtu
+      MARIADB_ROOT_PASSWORD: root
+    command: --max_allowed_packet=256M --innodb_log_file_size=256M
+    volumes:
+      - db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      retries: 20
+volumes:
+  db:
+  private:

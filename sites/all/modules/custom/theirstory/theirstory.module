@@ -1,0 +1,358 @@
+<?php
+/**
+ * @file
+ * TheirStory ⇄ Mukurtu sync.
+ *
+ * - Pull: admin/content/theirstory lists TheirStory projects, folders and
+ *   stories and imports the selected ones as Digital Heritage items.
+ * - Push: TheirStory's "Sync to Mukurtu" POSTs a package to
+ *   /theirstory/api/sync with the site's sync key.
+ * - Media: a Scald "video" provider that plays the story's public Mux stream
+ *   with WebVTT captions built from the TheirStory transcript, so no media
+ *   files are copied into Mukurtu.
+ */
+
+module_load_include('inc', 'theirstory', 'theirstory.api');
+module_load_include('inc', 'theirstory', 'theirstory.import');
+
+/**
+ * Implements hook_permission().
+ */
+function theirstory_permission() {
+  return array(
+    'administer theirstory' => array(
+      'title' => t('Administer TheirStory sync'),
+      'restrict access' => TRUE,
+    ),
+    'import from theirstory' => array(
+      'title' => t('Import stories from TheirStory'),
+    ),
+  );
+}
+
+/**
+ * Implements hook_menu().
+ */
+function theirstory_menu() {
+  $items['admin/config/services/theirstory'] = array(
+    'title' => 'TheirStory',
+    'description' => 'Connect this Mukurtu site to TheirStory.',
+    'page callback' => 'drupal_get_form',
+    'page arguments' => array('theirstory_settings_form'),
+    'access arguments' => array('administer theirstory'),
+    'file' => 'theirstory.admin.inc',
+  );
+  $items['admin/content/theirstory'] = array(
+    'title' => 'Import from TheirStory',
+    'description' => 'Pull oral histories from TheirStory.',
+    'page callback' => 'drupal_get_form',
+    'page arguments' => array('theirstory_import_form'),
+    'access arguments' => array('import from theirstory'),
+    'file' => 'theirstory.admin.inc',
+    'type' => MENU_LOCAL_TASK,
+  );
+  $items['theirstory/api/sync'] = array(
+    'page callback' => 'theirstory_api_sync_callback',
+    'access callback' => TRUE,
+    'type' => MENU_CALLBACK,
+  );
+  $items['theirstory/api/info'] = array(
+    'page callback' => 'theirstory_api_info_callback',
+    'access callback' => TRUE,
+    'type' => MENU_CALLBACK,
+  );
+  $items['theirstory/vtt/%'] = array(
+    'page callback' => 'theirstory_vtt_callback',
+    'page arguments' => array(2),
+    'access callback' => 'theirstory_vtt_access',
+    'access arguments' => array(2),
+    'type' => MENU_CALLBACK,
+  );
+  return $items;
+}
+
+/**
+ * Loads the stored package for a story id.
+ */
+function theirstory_load_package($story_id) {
+  $json = db_query('SELECT package FROM {theirstory_item} WHERE story_id = :id', array(':id' => $story_id))->fetchField();
+  return $json ? drupal_json_decode($json) : NULL;
+}
+
+/* -------------------------------------------------------------------------
+ * Push API
+ * ---------------------------------------------------------------------- */
+
+/**
+ * Checks the sync key sent as "Authorization: Bearer <key>".
+ */
+function theirstory_api_authorized() {
+  $key = variable_get('theirstory_push_key', '');
+  if ($key === '') {
+    return FALSE;
+  }
+  $header = '';
+  if (!empty($_SERVER['HTTP_AUTHORIZATION'])) {
+    $header = $_SERVER['HTTP_AUTHORIZATION'];
+  }
+  elseif (!empty($_SERVER['REDIRECT_HTTP_AUTHORIZATION'])) {
+    $header = $_SERVER['REDIRECT_HTTP_AUTHORIZATION'];
+  }
+  elseif (!empty($_SERVER['HTTP_X_THEIRSTORY_KEY'])) {
+    $header = 'Bearer ' . $_SERVER['HTTP_X_THEIRSTORY_KEY'];
+  }
+  if (!preg_match('/^Bearer\s+(.+)$/i', trim($header), $m)) {
+    return FALSE;
+  }
+  return hash_equals($key, trim($m[1]));
+}
+
+/**
+ * Sends a JSON response and ends the request.
+ */
+function theirstory_json_exit($data, $status = 200) {
+  $codes = array(200 => 'OK', 201 => 'Created', 400 => 'Bad Request', 401 => 'Unauthorized', 405 => 'Method Not Allowed', 422 => 'Unprocessable Entity', 500 => 'Internal Server Error', 502 => 'Bad Gateway');
+  drupal_add_http_header('Status', $status . ' ' . (isset($codes[$status]) ? $codes[$status] : ''));
+  drupal_add_http_header('Cache-Control', 'no-store');
+  drupal_json_output($data);
+  drupal_exit();
+}
+
+/**
+ * POST /theirstory/api/sync
+ *
+ * Body is either a full package ({"schema": "theirstory-mukurtu/1", "story":
+ * {...}}) or {"story_id": "..."} to make this site pull the story with its
+ * own API token. An optional "target" object ({"protocols": [nid, ...],
+ * "privacy": "any"|"all", "category": tid}) overrides the defaults.
+ */
+function theirstory_api_sync_callback() {
+  if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    theirstory_json_exit(array('error' => 'Use POST.'), 405);
+  }
+  if (!theirstory_api_authorized()) {
+    theirstory_json_exit(array('error' => 'Missing or invalid sync key.'), 401);
+  }
+  $body = drupal_json_decode(file_get_contents('php://input'));
+  if (!is_array($body)) {
+    theirstory_json_exit(array('error' => 'Body must be JSON.'), 400);
+  }
+
+  $overrides = array();
+  if (!empty($body['target']) && is_array($body['target'])) {
+    $t = $body['target'];
+    if (isset($t['protocols'])) {
+      $valid = theirstory_protocol_options();
+      $overrides['protocols'] = array_values(array_filter(array_map('intval', (array) $t['protocols']), function ($nid) use ($valid) {
+        return isset($valid[$nid]);
+      }));
+    }
+    if (isset($t['privacy']) && in_array($t['privacy'], array('any', 'all'), TRUE)) {
+      $overrides['privacy'] = $t['privacy'];
+    }
+    if (isset($t['category'])) {
+      $overrides['category'] = (int) $t['category'];
+    }
+  }
+
+  try {
+    if (isset($body['story_id']) && !isset($body['story'])) {
+      if (!preg_match('/^[A-Za-z0-9_-]{1,64}$/', $body['story_id'])) {
+        theirstory_json_exit(array('error' => 'Invalid story_id.'), 422);
+      }
+      $package = theirstory_api_fetch_package($body['story_id']);
+      $result = theirstory_import_package($package, 'push', $overrides);
+    }
+    else {
+      $errors = theirstory_validate_package($body);
+      if ($errors) {
+        theirstory_json_exit(array('error' => 'Invalid package.', 'details' => $errors), 422);
+      }
+      $result = theirstory_import_package($body, 'push', $overrides);
+    }
+  }
+  catch (Exception $e) {
+    theirstory_json_exit(array('error' => $e->getMessage()), 500);
+  }
+
+  $result['url'] = url('node/' . $result['nid'], array('absolute' => TRUE));
+  theirstory_json_exit($result, $result['status'] === 'created' ? 201 : 200);
+}
+
+/**
+ * GET /theirstory/api/info
+ *
+ * Lets TheirStory verify a connection and offer protocol/category choices.
+ */
+function theirstory_api_info_callback() {
+  if (!theirstory_api_authorized()) {
+    theirstory_json_exit(array('error' => 'Missing or invalid sync key.'), 401);
+  }
+  $protocols = array();
+  foreach (theirstory_protocol_options() as $nid => $title) {
+    $protocols[] = array('nid' => $nid, 'title' => $title);
+  }
+  $categories = array();
+  foreach (theirstory_category_options() as $tid => $name) {
+    $categories[] = array('tid' => $tid, 'name' => $name);
+  }
+  $synced = db_query('SELECT story_id, nid, source, synced FROM {theirstory_item} ORDER BY synced DESC')->fetchAll();
+  foreach ($synced as $row) {
+    $row->url = url('node/' . $row->nid, array('absolute' => TRUE));
+  }
+  theirstory_json_exit(array(
+    'site_name' => variable_get('site_name', 'Mukurtu'),
+    'schema' => THEIRSTORY_PACKAGE_SCHEMA,
+    'protocols' => $protocols,
+    'categories' => $categories,
+    'default_target' => theirstory_default_target(),
+    'synced' => $synced,
+  ));
+}
+
+/**
+ * Cultural protocols that items can be placed in.
+ */
+function theirstory_protocol_options() {
+  $result = db_query("SELECT nid, title FROM {node} WHERE type = 'cultural_protocol_group' AND status = 1 ORDER BY title");
+  return $result->fetchAllKeyed();
+}
+
+/**
+ * Terms in the Category vocabulary.
+ */
+function theirstory_category_options() {
+  $vocab = taxonomy_vocabulary_machine_name_load('category');
+  if (!$vocab) {
+    return array();
+  }
+  $options = array();
+  foreach (taxonomy_get_tree($vocab->vid) as $term) {
+    $options[$term->tid] = $term->name;
+  }
+  return $options;
+}
+
+/* -------------------------------------------------------------------------
+ * Captions
+ * ---------------------------------------------------------------------- */
+
+/**
+ * Access to captions follows access to the atom (and its protocols).
+ */
+function theirstory_vtt_access($story_id) {
+  $sid = db_query('SELECT sid FROM {theirstory_item} WHERE story_id = :id', array(':id' => $story_id))->fetchField();
+  if (!$sid || !($atom = scald_atom_load($sid))) {
+    return FALSE;
+  }
+  return scald_action_permitted($atom, 'fetch');
+}
+
+/**
+ * GET /theirstory/vtt/<story id>
+ */
+function theirstory_vtt_callback($story_id) {
+  $package = theirstory_load_package($story_id);
+  if (!$package) {
+    return MENU_NOT_FOUND;
+  }
+  drupal_add_http_header('Content-Type', 'text/vtt; charset=utf-8');
+  print theirstory_build_vtt($package['story']);
+  drupal_exit();
+}
+
+/* -------------------------------------------------------------------------
+ * Scald provider
+ * ---------------------------------------------------------------------- */
+
+/**
+ * Implements hook_scald_atom_providers().
+ */
+function theirstory_scald_atom_providers() {
+  return array(
+    'video' => 'Oral history from TheirStory',
+  );
+}
+
+/**
+ * Implements hook_scald_fetch().
+ */
+function theirstory_scald_fetch($atom, $type) {
+  $items = field_get_items('scald_atom', $atom, 'scald_thumbnail');
+  if ($items && file_exists($items[0]['uri'])) {
+    $atom->file_source = $atom->thumbnail_source = $items[0]['uri'];
+  }
+}
+
+/**
+ * Implements hook_scald_prerender().
+ */
+function theirstory_scald_prerender($atom, $context, $options, $mode) {
+  if ($mode !== 'atom') {
+    return;
+  }
+  $media = isset($atom->data['media']) ? $atom->data['media'] : array();
+  $attached = array(
+    'js' => array(drupal_get_path('module', 'theirstory') . '/theirstory.js'),
+    'css' => array(drupal_get_path('module', 'theirstory') . '/theirstory.css'),
+  );
+  $thumb = !empty($atom->thumbnail_source) ? file_create_url($atom->thumbnail_source) : '';
+
+  // Listings, grids, carousels and editor widgets get a poster with a play
+  // badge; only the item page and the lightbox get the full player.
+  $player_contexts = variable_get('theirstory_player_contexts', array('full', 'ma_colorbox', 'mukurtu_scald_recording', 'sdl_preview'));
+  if (!in_array($context, $player_contexts, TRUE)) {
+    $atom->rendered->player = array(
+      '#theme' => 'theirstory_thumbnail',
+      '#atom' => $atom,
+      '#media' => $media,
+      '#thumbnail' => $thumb,
+      '#attached' => array('css' => $attached['css']),
+    );
+    return;
+  }
+
+  $atom->rendered->player = array(
+    '#theme' => 'theirstory_player',
+    '#atom' => $atom,
+    '#media' => $media,
+    '#thumbnail' => $thumb,
+    '#vtt_url' => url('theirstory/vtt/' . $atom->base_id),
+    '#attached' => $attached,
+  );
+}
+
+/**
+ * Implements hook_theme().
+ */
+function theirstory_theme() {
+  return array(
+    'theirstory_player' => array(
+      'variables' => array('atom' => NULL, 'media' => array(), 'thumbnail' => '', 'vtt_url' => ''),
+      'template' => 'templates/theirstory-player',
+    ),
+    'theirstory_thumbnail' => array(
+      'variables' => array('atom' => NULL, 'media' => array(), 'thumbnail' => ''),
+      'template' => 'templates/theirstory-thumbnail',
+    ),
+  );
+}
+
+/**
+ * Implements hook_node_view().
+ *
+ * Adds the seek-on-click behaviour to timecodes in the body and transcript.
+ */
+function theirstory_node_view($node, $view_mode, $langcode) {
+  if ($view_mode === 'full' && db_query('SELECT 1 FROM {theirstory_item} WHERE nid = :nid', array(':nid' => $node->nid))->fetchField()) {
+    drupal_add_js(drupal_get_path('module', 'theirstory') . '/theirstory.js');
+    drupal_add_css(drupal_get_path('module', 'theirstory') . '/theirstory.css');
+  }
+}
+
+/**
+ * Implements hook_node_delete().
+ */
+function theirstory_node_delete($node) {
+  db_delete('theirstory_item')->condition('nid', $node->nid)->execute();
+}

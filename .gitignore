@@ -10,3 +10,5 @@ sites/*/private
 
 # Ignore VS Code config.
 .vscode/*
+# Local seed images (interview stills, logos): kept out of the public repo.
+.docker/seed/images/

@@ -1,0 +1,7 @@
+name = TheirStory
+description = Pull oral histories from TheirStory into Mukurtu, and accept syncs pushed from TheirStory.
+core = 7.x
+package = Mukurtu
+dependencies[] = scald
+dependencies[] = taxonomy
+configure = admin/config/services/theirstory

@@ -1,0 +1,33 @@
+<?php
+/**
+ * @file
+ * Install, update and uninstall functions for the TheirStory module.
+ */
+
+/**
+ * Implements hook_schema().
+ */
+function theirstory_schema() {
+  $schema['theirstory_item'] = array(
+    'description' => 'Maps TheirStory stories to the Mukurtu node and Scald atom created from them.',
+    'fields' => array(
+      'story_id' => array('type' => 'varchar', 'length' => 64, 'not null' => TRUE),
+      'nid' => array('type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0),
+      'sid' => array('type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0, 'description' => 'Scald atom id.'),
+      'source' => array('type' => 'varchar', 'length' => 16, 'not null' => TRUE, 'default' => 'pull', 'description' => 'pull or push.'),
+      'hash' => array('type' => 'varchar', 'length' => 64, 'not null' => TRUE, 'default' => '', 'description' => 'sha256 of the last package imported.'),
+      'package' => array('type' => 'blob', 'size' => 'big', 'not null' => FALSE, 'description' => 'The last normalized package (JSON).'),
+      'synced' => array('type' => 'int', 'not null' => TRUE, 'default' => 0),
+    ),
+    'primary key' => array('story_id'),
+    'indexes' => array('nid' => array('nid'), 'sid' => array('sid')),
+  );
+  return $schema;
+}
+
+/**
+ * Implements hook_uninstall().
+ */
+function theirstory_uninstall() {
+  db_delete('variable')->condition('name', 'theirstory_%', 'LIKE')->execute();
+}
