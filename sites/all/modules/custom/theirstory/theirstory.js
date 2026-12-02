@@ -2,7 +2,7 @@
  * TheirStory item page behaviours:
  * - the TheirStory index as Mux Player chapters;
  * - clicking a timecode seeks the player;
- * - tabs under the player (Metadata, Transcript, Index);
+ * - tabs under the player (Metadata, Index, Transcript);
  * - the interactive transcript (follows playback, click to seek, search);
  * - the searchable index (highlights the section being played).
  */
@@ -37,6 +37,8 @@
   function norm(s) {
     return s.toLowerCase().replace(stripRe, '');
   }
+
+  var reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 
   function escapeHtml(s) {
     return s.replace(/[&<>"]/g, function (c) {
@@ -207,6 +209,19 @@
     var following = true;
     var frame = null;
 
+    // Small moves glide; long jumps (a click far away, a search hit) are
+    // instant, as a smooth scroll through a long transcript takes seconds.
+    function scrollBodyTo(top) {
+      top = Math.max(0, top);
+      var smooth = Math.abs(top - body.scrollTop) < body.clientHeight && !reduceMotion;
+      if (body.scrollTo) {
+        body.scrollTo({ top: top, behavior: smooth ? 'smooth' : 'auto' });
+      }
+      else {
+        body.scrollTop = top;
+      }
+    }
+
     function scrollToSpan(span, force) {
       var top = span.offsetTop;
       var view = body.scrollTop;
@@ -217,7 +232,7 @@
       // Only move when the word leaves the middle of the panel, so the text
       // doesn't jitter on every word.
       if (force || top < view + h * 0.15 || top > view + h * 0.6) {
-        body.scrollTop = Math.max(0, top - h * 0.3);
+        scrollBodyTo(top - h * 0.3);
       }
     }
 
@@ -282,11 +297,13 @@
       });
     }
 
-    function setFollowing(on) {
+    // keepScroll: following resumes from a click that also seeks; the seek
+    // brings the new word into view, so don't jump to the old one first.
+    function setFollowing(on, keepScroll) {
       following = on;
       followBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
       followBtn.textContent = on ? Drupal.t('Follow along') : Drupal.t('Resume following');
-      if (on && current >= 0) {
+      if (on && current >= 0 && !keepScroll) {
         scrollToSpan(spans[current], true);
       }
     }
@@ -318,8 +335,68 @@
         return;
       }
       seek(parseFloat(t.getAttribute('data-s')));
-      setFollowing(true);
+      setFollowing(true, true);
     });
+
+    // --- Chapters down the left --------------------------------------
+    // The chapter at the reading position (30% down the text) is highlighted,
+    // so it tracks playback when following and the reader when scrolling.
+    var rail = root.querySelector('.ts-chapters');
+    var items = root.querySelectorAll('.ts-chapters__item');
+    var heads = body.querySelectorAll('.ts-transcript__chapter');
+    var chapter = -1;
+    var spyFrame = null;
+
+    function spy() {
+      spyFrame = null;
+      var pos = body.scrollTop + body.clientHeight * 0.3;
+      var c = 0;
+      for (var h = 0; h < heads.length && heads[h].offsetTop <= pos; h++) {
+        c = h;
+      }
+      if (c === chapter || !items[c]) {
+        return;
+      }
+      if (chapter >= 0) {
+        items[chapter].classList.remove('is-active');
+        items[chapter].removeAttribute('aria-current');
+      }
+      chapter = c;
+      items[c].classList.add('is-active');
+      items[c].setAttribute('aria-current', 'true');
+      // Keep the highlighted chapter in view in the list.
+      var top = items[c].offsetTop;
+      if (top < rail.scrollTop || top + items[c].offsetHeight > rail.scrollTop + rail.clientHeight) {
+        rail.scrollTop = Math.max(0, top - rail.clientHeight * 0.3);
+      }
+    }
+
+    if (rail && heads.length) {
+      body.addEventListener('scroll', function () {
+        if (spyFrame === null) {
+          spyFrame = window.requestAnimationFrame(spy);
+        }
+      }, { passive: true });
+      [].forEach.call(items, function (item, i) {
+        item.addEventListener('click', function () {
+          var t = parseFloat(item.getAttribute('data-start'));
+          if (heads[i]) {
+            scrollBodyTo(heads[i].offsetTop - 8);
+            // Play from the first word under the heading (index and word
+            // times are set separately, so they can differ by a second).
+            var first = heads[i].nextElementSibling && heads[i].nextElementSibling.querySelector('span[data-s]');
+            if (first) {
+              t = parseFloat(first.getAttribute('data-s'));
+            }
+          }
+          seek(t);
+          setFollowing(true, true);
+        });
+      });
+      if (panel) {
+        panel.addEventListener('ts:shown', spy);
+      }
+    }
 
     // --- Search ----------------------------------------------------------
     var matches = [];
@@ -422,6 +499,9 @@
     });
 
     update();
+    if (rail && heads.length) {
+      spy();
+    }
   }
 
   /**

@@ -44,11 +44,14 @@
 .ts-btn { padding: .25em .6em; border: 1px solid #bbb; border-radius: 3px; background: #fff; color: #333; font-size: .85em; line-height: 1.4; cursor: pointer; }
 .ts-btn:disabled { opacity: .4; cursor: default; }
 .ts-follow[aria-pressed="true"] { border-color: #1f6f5c; background: #1f6f5c; color: #fff; }
-.ts-scroll { position: relative; max-height: 26em; overflow-y: auto; padding: .25em 1em 1em; line-height: 1.65; scroll-behavior: smooth; }
-.ts-scroll:focus { outline: 2px solid #1f6f5c; outline-offset: -2px; }
+.ts-scroll { position: relative; max-height: 26em; overflow-y: auto; padding: .25em 1em 1em; line-height: 1.65; }
+/* Outline for keyboard focus only, not when a word is clicked. */
+.ts-scroll:focus { outline: none; }
+.ts-scroll:focus-visible { outline: 2px solid #1f6f5c; outline-offset: -2px; }
 
 /* Transcript. */
-.ts-transcript__chapter { margin: 1.1em 0 .2em; padding-top: .6em; border-top: 1px solid #eee; font-size: .95em; }
+.ts-transcript__chapter { margin: 1.6em 0 .6em; padding: .9em 0 .35em; border-top: 2px solid #1f6f5c; border-bottom: 1px solid #e3e3e0; color: #1f6f5c; font-size: 1.2em; font-weight: bold; line-height: 1.3; letter-spacing: .01em; }
+.ts-transcript__chapter:first-child { margin-top: .5em; border-top: 0; padding-top: .4em; }
 .ts-transcript__p { margin: .6em 0; padding-left: .6em; border-left: 3px solid transparent; }
 .ts-transcript__p.is-active { border-left-color: #1f6f5c; }
 .ts-transcript__p > .theirstory-time { margin-right: .4em; font-size: .8em; }
@@ -56,9 +59,26 @@
 .ts-transcript__speaker::after { content: ":"; }
 .ts-transcript__body span[data-s] { cursor: pointer; border-radius: 2px; }
 .ts-transcript__body span[data-s]:hover { background: #e6f1ee; }
-.ts-transcript__body span.is-match { background: #fff0a8; }
-.ts-transcript__body span.is-match-current { background: #ffc94d; }
-.ts-transcript__body span.is-current { background: #1f6f5c; color: #fff; }
+.ts-transcript__body span[data-s].is-match { background: #fff0a8; }
+.ts-transcript__body span[data-s].is-match-current { background: #ffc94d; }
+/* The current word stays readable under the mouse. */
+.ts-transcript__body span[data-s].is-current { background: #1f6f5c; color: #fff; }
+
+/* Chapters down the left of the transcript. */
+.ts-transcript__layout.has-chapters { display: grid; grid-template-columns: minmax(10em, 32%) 1fr; }
+.ts-chapters { position: relative; max-height: 26em; overflow-y: auto; border-right: 1px solid #ddd; background: #fafaf8; scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { .ts-chapters { scroll-behavior: auto; } }
+.ts-chapters__list { margin: 0; padding: .4em 0; list-style: none; }
+.ts-chapters__list li { margin: 0; }
+.ts-chapters__item { display: block; width: 100%; padding: .45em .75em .45em .6em; border: 0; border-left: 3px solid transparent; background: none; color: #333; font-size: .85em; line-height: 1.35; text-align: left; cursor: pointer; }
+.ts-chapters__item:hover { background: #eef4f2; }
+.ts-chapters__item:focus-visible { outline: 2px solid #1f6f5c; outline-offset: -2px; }
+.ts-chapters__item.is-active { border-left-color: #1f6f5c; background: #e6f1ee; color: #111; font-weight: bold; }
+.ts-chapters__time { display: block; font: .85em/1.4 monospace; color: #1f6f5c; }
+@media (max-width: 700px) {
+  .ts-transcript__layout.has-chapters { grid-template-columns: 1fr; }
+  .ts-chapters { max-height: 9em; border-right: 0; border-bottom: 1px solid #ddd; }
+}
 
 /* Index. */
 .ts-index__list { margin: 0; padding: 0; list-style: none; }
@@ -77,4 +97,3 @@
 /* The media's metadata popup, moved below everything else in the column. */
 .theirstory-media-metadata { margin-top: 2em; text-align: center; }
 
-@media (prefers-reduced-motion: reduce) { .ts-scroll { scroll-behavior: auto; } }

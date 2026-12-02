@@ -2,7 +2,7 @@
 /**
  * @file
  * Tabs under the player on a synced item's page: Metadata (the Summary and
- * Description fields), Transcript and Index. Behaviour in theirstory.js; a
+ * Description fields), Index and Transcript. Behaviour in theirstory.js; a
  * link to #transcript or #index opens that tab.
  *
  * Variables: $metadata (field render arrays), $paragraphs (transcript, see
@@ -13,11 +13,11 @@ $tabs = array();
 if ($metadata) {
   $tabs['metadata'] = t('Metadata');
 }
-if ($paragraphs) {
-  $tabs['transcript'] = t('Transcript');
-}
 if ($index) {
   $tabs['index'] = t('Index');
+}
+if ($paragraphs) {
+  $tabs['transcript'] = t('Transcript');
 }
 $first = key($tabs);
 ?>
