@@ -82,8 +82,9 @@
 
 /* Index. */
 .ts-index__list { margin: 0; padding: 0; list-style: none; }
-.ts-index__seg { margin: 0; padding: .7em .6em; border-bottom: 1px solid #eee; border-left: 3px solid transparent; }
+.ts-index__seg { margin: 0; padding: .7em .6em; border-bottom: 1px solid #eee; border-left: 3px solid transparent; cursor: pointer; }
 .ts-index__seg:last-child { border-bottom: 0; }
+.ts-index__seg:hover { background: #f7f9f8; }
 .ts-index__seg.is-active { border-left-color: #1f6f5c; background: #f3f8f6; }
 .ts-index__seg[hidden] { display: none; }
 .ts-index__head { margin: 0; font-size: 1em; }

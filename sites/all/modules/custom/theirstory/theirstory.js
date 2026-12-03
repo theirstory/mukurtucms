@@ -1,7 +1,8 @@
 /**
  * TheirStory item page behaviours:
  * - the TheirStory index as Mux Player chapters;
- * - clicking a timecode seeks the player;
+ * - clicking a timecode, transcript word or index section seeks the player
+ *   (keeping it playing or paused);
  * - tabs under the player (Metadata, Index, Transcript);
  * - the interactive transcript (follows playback, click to seek, search);
  * - the searchable index (highlights the section being played).
@@ -11,18 +12,12 @@
     return document.querySelector('.theirstory-player mux-player');
   }
 
-  function playQuietly(media) {
-    var p = media.play();
-    if (p && p.catch) {
-      p.catch(function () {});
-    }
-  }
-
+  // Jump to a moment without changing play/pause: a paused player stays
+  // paused at the new spot, a playing one carries on from there.
   function seek(t) {
     var media = player();
     if (media) {
       media.currentTime = t;
-      playQuietly(media);
     }
   }
 
@@ -97,7 +92,7 @@
   Drupal.behaviors.theirstorySeek = {
     attach: function (context) {
       $('.theirstory-time', context).once('theirstory-seek').each(function () {
-        $(this).attr({ role: 'button', tabindex: 0, title: Drupal.t('Play from here') });
+        $(this).attr({ role: 'button', tabindex: 0, title: Drupal.t('Go to this moment') });
       }).bind('click keydown', function (e) {
         if (e.type === 'keydown' && e.which !== 13 && e.which !== 32) {
           return;
@@ -324,7 +319,7 @@
       }
     });
 
-    // Click a word to play from it (but not while selecting text to copy).
+    // Click a word to go to it (but not while selecting text to copy).
     body.addEventListener('click', function (e) {
       var t = e.target;
       if (!t.hasAttribute || !t.hasAttribute('data-s')) {
@@ -552,6 +547,21 @@
       media.addEventListener('timeupdate', update);
       media.addEventListener('seeked', update);
     }
+
+    // The whole section is clickable, not just its timecode (which handles
+    // its own clicks and the keyboard). Not while selecting text to copy.
+    segs.forEach(function (li) {
+      li.addEventListener('click', function (e) {
+        if ($(e.target).closest('.theirstory-time, a').length) {
+          return;
+        }
+        var sel = window.getSelection && window.getSelection();
+        if (sel && !sel.isCollapsed) {
+          return;
+        }
+        seek(parseFloat(li.getAttribute('data-start')) || 0);
+      });
+    });
 
     function highlight(part, re) {
       if (!re) {

@@ -2,7 +2,7 @@ services:
   web:
     build: .docker
     ports:
-      - "8080:80"
+      - "${MUKURTU_PORT:-8080}:80"
     volumes:
       - ./:/var/www/html
       - private:/var/private

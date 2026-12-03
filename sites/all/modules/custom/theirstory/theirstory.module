@@ -369,11 +369,24 @@ function theirstory_transcript_words(array $story, array $chapters) {
       $out[] = array('start' => $list[0][0], 'speaker' => (string) $p['speaker'], 'chapter' => NULL, 'words' => $list);
     }
   }
-  // A chapter goes before the last paragraph starting at or before it (a
-  // second of slack: index times and word times are set separately).
+  // A chapter goes before the paragraph it starts in. When it starts partway
+  // through a paragraph (long answers often run over several chapters), the
+  // paragraph is split there, at a sentence start when there's one close by.
+  // A second of slack: index times and word times are set separately.
   $pi = 0;
   foreach ($chapters as $c) {
     while (isset($out[$pi + 1]) && $out[$pi + 1]['start'] <= $c['start'] + 1) {
+      $pi++;
+    }
+    $cut = $c['start'] > $out[$pi]['start'] + 1 ? theirstory_chapter_cut($out[$pi]['words'], $c['start']) : 0;
+    if ($cut > 0) {
+      $tail = array_splice($out[$pi]['words'], $cut);
+      array_splice($out, $pi + 1, 0, array(array(
+        'start' => $tail[0][0],
+        'speaker' => $out[$pi]['speaker'],
+        'chapter' => NULL,
+        'words' => $tail,
+      )));
       $pi++;
     }
     if ($out[$pi]['chapter'] === NULL) {
@@ -381,6 +394,34 @@ function theirstory_transcript_words(array $story, array $chapters) {
     }
   }
   return $out;
+}
+
+/**
+ * Where to split a paragraph's words for a chapter starting at $start.
+ *
+ * The first word at or after $start, moved to a sentence start within two
+ * seconds when there is one. 0 means no split (keep the chapter before the
+ * paragraph); count($words) can't be returned.
+ */
+function theirstory_chapter_cut(array $words, $start) {
+  $n = count($words);
+  $at = 0;
+  while ($at < $n && $words[$at][0] < $start) {
+    $at++;
+  }
+  if ($at >= $n) {
+    return 0;
+  }
+  $best = $at;
+  $best_dist = INF;
+  for ($i = 1; $i < $n; $i++) {
+    $dist = abs($words[$i][0] - $start);
+    if ($dist <= 2 && $dist < $best_dist && preg_match('/[.?!]["\')\]]*$/u', $words[$i - 1][1])) {
+      $best = $i;
+      $best_dist = $dist;
+    }
+  }
+  return $best;
 }
 
 /**
