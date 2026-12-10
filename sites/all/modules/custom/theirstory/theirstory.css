@@ -6,6 +6,8 @@
 .digital-heritage-body .field-name-field-media-asset .scald-atom:has(.theirstory-player) { padding-bottom: 0; }
 .theirstory-player mux-player { display: block; width: 100%; aspect-ratio: 16 / 9; --media-object-fit: contain; }
 .theirstory-player--audio mux-player { aspect-ratio: auto; margin-top: .5em; }
+.theirstory-player video.theirstory-player__native { display: block; width: 100%; aspect-ratio: 16 / 9; background: #000; }
+.theirstory-player audio.theirstory-player__native { display: block; width: 100%; margin-top: .5em; }
 .theirstory-player__poster { display: block; width: 100%; height: auto; }
 .theirstory-player__note { margin: .25em 0 0; font-size: .85em; color: #666; }
 

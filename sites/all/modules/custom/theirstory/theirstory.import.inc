@@ -30,16 +30,26 @@ function theirstory_import_package(array $package, $source = 'pull', array $over
     'transcript' => array('paragraphs' => array(), 'words' => array()), 'media' => array(),
   );
   $settings = $overrides + theirstory_default_target();
-  $json = drupal_json_encode($package);
-  // The thumbnail URL is presigned and changes on every fetch; leave it out
-  // of the change hash so unchanged stories stay unchanged.
+  $media_source = !empty($story['media']['source']) ? $story['media']['source'] : NULL;
+  // The thumbnail and media file URLs are presigned and change on every
+  // fetch; leave them out of the change hash so unchanged stories stay
+  // unchanged (the media file's key stands in for its URL). The file URL
+  // isn't stored either: it can fetch the file, and only the queue needs it.
   $hashed = $package;
+  unset($hashed['story']['media']['source']['url']);
+  $json = drupal_json_encode($hashed);
   unset($hashed['story']['thumbnail_url']);
   $hash = hash('sha256', drupal_json_encode($hashed) . serialize($settings));
 
   $existing = db_query('SELECT * FROM {theirstory_item} WHERE story_id = :id', array(':id' => $story['id']))->fetchObject();
   if ($existing && $existing->hash === $hash && node_load($existing->nid) && scald_atom_load($existing->sid)) {
-    return array('status' => 'unchanged', 'nid' => (int) $existing->nid, 'sid' => (int) $existing->sid);
+    // Unchanged, but a copy that failed (or never ran) is asked for again.
+    return array(
+      'status' => 'unchanged',
+      'nid' => (int) $existing->nid,
+      'sid' => (int) $existing->sid,
+      'media_copy' => theirstory_media_copy_request($story['id'], $media_source),
+    );
   }
 
   $transaction = db_transaction();
@@ -68,7 +78,12 @@ function theirstory_import_package(array $package, $source = 'pull', array $over
   watchdog('theirstory', 'Story @id @status via @source (node @nid).', array(
     '@id' => $story['id'], '@status' => $status, '@source' => $source, '@nid' => $nid,
   ));
-  return array('status' => $status, 'nid' => $nid, 'sid' => $sid);
+  return array(
+    'status' => $status,
+    'nid' => $nid,
+    'sid' => $sid,
+    'media_copy' => theirstory_media_copy_request($story['id'], $media_source),
+  );
 }
 
 /**

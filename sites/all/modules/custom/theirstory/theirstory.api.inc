@@ -326,6 +326,21 @@ function theirstory_validate_package($package) {
         $errors[] = "story.media.$key must be an https URL";
       }
     }
+    if (!empty($s['media']['source'])) {
+      $src = $s['media']['source'];
+      if (!is_array($src) || empty($src['url']) || !preg_match('#^https://#', $src['url'])) {
+        $errors[] = 'story.media.source.url must be an https URL';
+      }
+      if (empty($src['key']) || !preg_match('/^[A-Za-z0-9_-]{1,64}$/', $src['key'])) {
+        $errors[] = 'story.media.source.key must be alphanumeric';
+      }
+      if (empty($src['filename']) || !preg_match('/^[A-Za-z0-9._-]{1,128}$/', $src['filename']) || strpos($src['filename'], '..') !== FALSE) {
+        $errors[] = 'story.media.source.filename must be a plain file name';
+      }
+      if (empty($src['content_type']) || !preg_match('#^(audio|video)/[a-z0-9.+-]+$#', $src['content_type'])) {
+        $errors[] = 'story.media.source.content_type must be an audio or video type';
+      }
+    }
   }
   if (!empty($s['thumbnail_url']) && !preg_match('#^https://#', $s['thumbnail_url'])) {
     $errors[] = 'story.thumbnail_url must be an https URL';

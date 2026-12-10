@@ -8,8 +8,9 @@
  * - the searchable index (highlights the section being played).
  */
 (function ($) {
+  // Mux Player when streaming, else the browser's player for a local copy.
   function player() {
-    return document.querySelector('.theirstory-player mux-player');
+    return document.querySelector('.theirstory-player mux-player, .theirstory-player video.theirstory-player__native, .theirstory-player audio.theirstory-player__native');
   }
 
   // Jump to a moment without changing play/pause: a paused player stays

@@ -9,11 +9,14 @@
  *   /theirstory/api/sync with the site's sync key.
  * - Media: a Scald "video" provider that plays the story's public Mux stream
  *   in Mux Player, with WebVTT captions built from the TheirStory transcript
- *   and chapters from its index, so no media files are copied into Mukurtu.
+ *   and chapters from its index. A push can also ask for the media file to be
+ *   copied into Mukurtu (theirstory.media.inc); the player falls back to that
+ *   copy, served only to people who can view the item.
  */
 
 module_load_include('inc', 'theirstory', 'theirstory.api');
 module_load_include('inc', 'theirstory', 'theirstory.import');
+module_load_include('inc', 'theirstory', 'theirstory.media');
 
 /**
  * Implements hook_permission().
@@ -59,6 +62,13 @@ function theirstory_menu() {
   $items['theirstory/api/info'] = array(
     'page callback' => 'theirstory_api_info_callback',
     'access callback' => TRUE,
+    'type' => MENU_CALLBACK,
+  );
+  $items['theirstory/media/%'] = array(
+    'page callback' => 'theirstory_media_serve',
+    'page arguments' => array(2),
+    'access callback' => 'theirstory_media_access',
+    'access arguments' => array(2),
     'type' => MENU_CALLBACK,
   );
   $items['theirstory/vtt/%'] = array(
@@ -203,6 +213,8 @@ function theirstory_api_info_callback() {
   theirstory_json_exit(array(
     'site_name' => variable_get('site_name', 'Mukurtu'),
     'schema' => THEIRSTORY_PACKAGE_SCHEMA,
+    // What this version of the module can do; TheirStory only offers what's listed.
+    'features' => array('copy_media'),
     'protocols' => $protocols,
     'categories' => $categories,
     'default_target' => theirstory_default_target(),
@@ -314,6 +326,8 @@ function theirstory_scald_prerender($atom, $context, $options, $mode) {
 
   $package = theirstory_load_package($atom->base_id);
   $chapters = $package ? theirstory_chapters($package['story']) : array();
+  $copy = theirstory_media_copy_row($atom->base_id);
+  $copy_status = $copy ? $copy->media_status : '';
   // Mux Player (a web component); pinned, overridable for upgrades.
   $attached['js'][variable_get('theirstory_mux_player_src', 'https://cdn.jsdelivr.net/npm/@mux/mux-player@3.14.1/dist/mux-player.js')] = array('type' => 'external');
   $atom->rendered->player = array(
@@ -323,6 +337,8 @@ function theirstory_scald_prerender($atom, $context, $options, $mode) {
     '#thumbnail' => $thumb,
     '#chapters' => $chapters,
     '#vtt_url' => url('theirstory/vtt/' . $atom->base_id),
+    '#copy_status' => $copy_status,
+    '#copy_url' => $copy_status === 'done' ? url('theirstory/media/' . $atom->base_id) : '',
     '#attached' => $attached,
   );
 }
@@ -430,7 +446,7 @@ function theirstory_chapter_cut(array $words, $start) {
 function theirstory_theme() {
   return array(
     'theirstory_player' => array(
-      'variables' => array('atom' => NULL, 'media' => array(), 'thumbnail' => '', 'vtt_url' => '', 'chapters' => array()),
+      'variables' => array('atom' => NULL, 'media' => array(), 'thumbnail' => '', 'vtt_url' => '', 'chapters' => array(), 'copy_status' => '', 'copy_url' => ''),
       'template' => 'templates/theirstory-player',
     ),
     'theirstory_tabs' => array(
@@ -571,5 +587,38 @@ function theirstory_item_for_node($nid) {
  * Implements hook_node_delete().
  */
 function theirstory_node_delete($node) {
+  $fid = db_query('SELECT media_fid FROM {theirstory_item} WHERE nid = :nid', array(':nid' => $node->nid))->fetchField();
+  theirstory_media_delete_copy($fid);
   db_delete('theirstory_item')->condition('nid', $node->nid)->execute();
+}
+
+/**
+ * Implements hook_cron_queue_info().
+ */
+function theirstory_cron_queue_info() {
+  return array(
+    THEIRSTORY_MEDIA_QUEUE => array(
+      'worker callback' => 'theirstory_media_copy_worker',
+      // Per cron run; a single large download may run past it (the worker lifts the time limit).
+      'time' => 600,
+    ),
+  );
+}
+
+/**
+ * Implements hook_file_download().
+ *
+ * Media copies are served by theirstory/media/<story id> (which supports
+ * seeking); through system/files they follow the same access rule.
+ */
+function theirstory_file_download($uri) {
+  if (strpos($uri, 'private://theirstory/media/') !== 0) {
+    return NULL;
+  }
+  $story_id = db_query('SELECT t.story_id FROM {theirstory_item} t INNER JOIN {file_managed} f ON f.fid = t.media_fid WHERE f.uri = :uri', array(':uri' => $uri))->fetchField();
+  if (!$story_id || !theirstory_media_access($story_id)) {
+    return -1;
+  }
+  $file = file_load(db_query('SELECT fid FROM {file_managed} WHERE uri = :uri', array(':uri' => $uri))->fetchField());
+  return file_get_content_headers($file);
 }

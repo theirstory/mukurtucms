@@ -18,11 +18,34 @@ function theirstory_schema() {
       'hash' => array('type' => 'varchar', 'length' => 64, 'not null' => TRUE, 'default' => '', 'description' => 'sha256 of the last package imported.'),
       'package' => array('type' => 'blob', 'size' => 'big', 'not null' => FALSE, 'description' => 'The last normalized package (JSON).'),
       'synced' => array('type' => 'int', 'not null' => TRUE, 'default' => 0),
-    ),
+    ) + theirstory_media_copy_fields(),
     'primary key' => array('story_id'),
     'indexes' => array('nid' => array('nid'), 'sid' => array('sid')),
   );
   return $schema;
+}
+
+/**
+ * Columns tracking the local copy of a story's media file ("copy media into Mukurtu").
+ */
+function theirstory_media_copy_fields() {
+  return array(
+    'media_key' => array('type' => 'varchar', 'length' => 64, 'not null' => TRUE, 'default' => '', 'description' => 'TheirStory key of the file wanted (changes when the file does).'),
+    'media_status' => array('type' => 'varchar', 'length' => 16, 'not null' => TRUE, 'default' => '', 'description' => "'', queued, copying, done or failed."),
+    'media_fid' => array('type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0, 'description' => 'Managed file of the local copy.'),
+    'media_error' => array('type' => 'varchar', 'length' => 255, 'not null' => TRUE, 'default' => ''),
+  );
+}
+
+/**
+ * Track local copies of media files.
+ */
+function theirstory_update_7101() {
+  foreach (theirstory_media_copy_fields() as $name => $spec) {
+    if (!db_field_exists('theirstory_item', $name)) {
+      db_add_field('theirstory_item', $name, $spec);
+    }
+  }
 }
 
 /**

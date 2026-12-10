@@ -18,6 +18,10 @@ function theirstory_drush_command() {
     ),
     'aliases' => array('tsi'),
   );
+  $items['theirstory-copy-media'] = array(
+    'description' => 'Download queued media copies now (cron does this otherwise).',
+    'aliases' => array('tscm'),
+  );
   $items['theirstory-status'] = array(
     'description' => 'List synced TheirStory stories.',
     'aliases' => array('tss'),
@@ -72,4 +76,18 @@ function drush_theirstory_status() {
     $rows[] = array($r->story_id, $r->nid, $r->sid, $r->source, format_date($r->synced, 'short'), $r->title);
   }
   drush_print_table($rows, TRUE);
+}
+
+/**
+ * Command callback: theirstory-copy-media.
+ */
+function drush_theirstory_copy_media() {
+  $queue = DrupalQueue::get(THEIRSTORY_MEDIA_QUEUE);
+  $n = 0;
+  while ($item = $queue->claimItem(3600)) {
+    theirstory_media_copy_worker($item->data);
+    $queue->deleteItem($item);
+    $n++;
+  }
+  drush_log(dt('Processed @n queued media copies.', array('@n' => $n)), 'ok');
 }
